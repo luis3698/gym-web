@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Role: ADMIN | CAJA | ENTRENADOR | CLIENTE
+// DurationType: DAY_1 | DAY_7 | DAY_15 | MONTH
+// PaymentMethod: EFECTIVO | TARJETA | TRANSFERENCIA
+// SQLite connector does not support native enums; validated in application code.
+
+// RF-001 / RF-002.x: usuarios del sistema (personal del gimnasio)
+model User {
+  id             Int       @id @default(autoincrement())
+  username       String    @unique
+  password       String
+  role           String
+  firstName      String
+  lastName       String
+  documentId     String    @unique
+  sex            String?
+  age            Int?
+  phone          String?
+  email          String    @unique
+  bloodType      String?
+  photo          String?
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  // FaceID (biometría facial): descriptor de 128 valores generado por face-api.js,
+  // almacenado como JSON. Ver PROGRESS.md sección "FaceID" para detalles de diseño.
+  faceDescriptor String?
+  faceEnrolledAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  memberships    Membership[]
+  sales          Sale[]
+  auditLogs      AuditLog[]
+  blogPosts      BlogPost[]
+  scheduleEvents ScheduleEvent[]
+}
+
+// RF-003: clientes del gimnasio. Además de su registro administrativo, un cliente
+// puede tener credenciales propias (correo + contraseña, rol "Cliente") para acceder
+// a su portal — ver PROGRESS.md sección "Rol Cliente / portal".
+model Client {
+  id                    Int      @id @default(autoincrement())
+  firstName             String
+  lastName              String
+  documentId            String   @unique
+  sex                   String?
+  age                   Int?
+  phone                 String?
+  email                 String?  @unique
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  photo                 String?
+  // Acceso al portal del cliente (rol CLIENTE). Contraseña por defecto = documentId.
+  password       String?
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  // FaceID (biometría facial), igual que en User.
+  faceDescriptor String?
+  faceEnrolledAt DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  memberships Membership[]
+  sales       Sale[]
+  attendances Attendance[]
+}
+
+// RF-002.5: tarifas de inscripción por duración
+model InscriptionTariff {
+  id       Int          @id @default(autoincrement())
+  duration String @unique
+  price    Float
+}
+
+// Valor por mes adicional cuando la inscripción es de varios meses
+model ExtraMonthTariff {
+  id    Int   @id @default(autoincrement())
+  price Float
+}
+
+// RF-002.5: tarifas de servicios complementarios (casillero, clases, etc.)
+model Service {
+  id     Int     @id @default(autoincrement())
+  name   String  @unique
+  price  Float
+  active Boolean @default(true)
+
+  membershipServices MembershipService[]
+}
+
+// RF-004: inscripción de gimnasio (mensualidad)
+model Membership {
+  id            Int           @id @default(autoincrement())
+  clientId      Int
+  client        Client        @relation(fields: [clientId], references: [id])
+  soldById      Int
+  soldBy        User          @relation(fields: [soldById], references: [id])
+  durationType  String
+  months        Int?
+  startDate     DateTime
+  endDate       DateTime
+  basePrice     Float
+  servicesTotal Float         @default(0)
+  total         Float
+  paymentMethod String @default("EFECTIVO")
+  createdAt     DateTime      @default(now())
+
+  services MembershipService[]
+}
+
+model MembershipService {
+  id           Int        @id @default(autoincrement())
+  membershipId Int
+  membership   Membership @relation(fields: [membershipId], references: [id])
+  serviceId    Int
+  service      Service    @relation(fields: [serviceId], references: [id])
+  price        Float
+}
+
+// RF-005 (propuesto): catálogo de productos
+model Product {
+  id       Int      @id @default(autoincrement())
+  name     String
+  price    Float
+  stock    Int      @default(0)
+  category String?
+  image    String?
+  active   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  saleItems SaleItem[]
+}
+
+// RF-005: venta de productos
+model Sale {
+  id            Int           @id @default(autoincrement())
+  sellerId      Int
+  seller        User          @relation(fields: [sellerId], references: [id])
+  clientId      Int?
+  client        Client?       @relation(fields: [clientId], references: [id])
+  buyerDocument String
+  buyerName     String
+  buyerPhone    String?
+  total         Float
+  paymentMethod String @default("EFECTIVO")
+  createdAt     DateTime      @default(now())
+
+  items SaleItem[]
+}
+
+model SaleItem {
+  id        Int     @id @default(autoincrement())
+  saleId    Int
+  sale      Sale    @relation(fields: [saleId], references: [id])
+  productId Int
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+  unitPrice Float
+}
+
+// Auditoría de inicios de sesión y acciones críticas (propuesto, sección 1.4/4.1)
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  detail    String?
+  success   Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+// Módulo "Información general": publicaciones tipo blog administradas por
+// Administrador/Caja/Entrenador y visibles para el rol Cliente.
+model BlogPost {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String
+  image       String?
+  publishDate DateTime
+  published   Boolean  @default(true)
+  authorId    Int
+  author      User     @relation(fields: [authorId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Módulo "Cronograma de actividades": programación semanal recurrente
+// (día de la semana + hora), administrada por Administrador/Caja/Entrenador.
+model ScheduleEvent {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String?
+  category    String
+  image       String?
+  dayOfWeek   Int // 0 = domingo ... 6 = sábado
+  startTime   String // "HH:MM"
+  endTime     String // "HH:MM"
+  createdById Int
+  createdBy   User     @relation(fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Asistencia diaria del cliente, registrada automáticamente cuando su FaceID es
+// validado en la ventana de reconocimiento. Base del sistema de rachas.
+model Attendance {
+  id        Int      @id @default(autoincrement())
+  clientId  Int
+  client    Client   @relation(fields: [clientId], references: [id])
+  date      DateTime // medianoche local del día asistido (sin componente de hora)
+  createdAt DateTime @default(now())
+
+  @@unique([clientId, date])
+}

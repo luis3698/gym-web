@@ -1,0 +1,32 @@
+# Dependencias (se reinstalan con npm install)
+node_modules/
+
+# Variables de entorno (contienen secretos; usar backend/.env.example como plantilla)
+.env
+.env.local
+*.env
+
+# Base de datos local (se recrea con prisma migrate + npm run seed)
+backend/prisma/dev.db
+backend/prisma/dev.db-journal
+
+# Build de producción del frontend
+frontend/dist/
+frontend/dist-ssr/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Sistema operativo / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Herramientas de Claude Code (configuración local del asistente, no forma parte del proyecto)
+.claude/
+
+# Documentos internos de desarrollo, no incluidos en este repositorio público
+PROGRESS.md
+Documento de Especificaciones Funcionales - GymManager Pro.docx
