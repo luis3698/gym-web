@@ -24,6 +24,17 @@ router.get('/descriptors', async (req, res) => {
     }),
   ]);
 
+  // Un descriptor corrupto en la base (edición manual, migración a medias) no debe
+  // tumbar toda la ventana de reconocimiento: se descarta esa entrada y se sigue.
+  const parseDescriptor = (raw) => {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length === 128 ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
   const entries = [
     ...users.map((u) => ({
       kind: 'user',
@@ -32,7 +43,7 @@ router.get('/descriptors', async (req, res) => {
       lastName: u.lastName,
       role: u.role,
       photo: u.photo,
-      descriptor: JSON.parse(u.faceDescriptor),
+      descriptor: parseDescriptor(u.faceDescriptor),
     })),
     ...clients.map((c) => ({
       kind: 'client',
@@ -41,9 +52,9 @@ router.get('/descriptors', async (req, res) => {
       lastName: c.lastName,
       role: 'CLIENTE',
       photo: c.photo,
-      descriptor: JSON.parse(c.faceDescriptor),
+      descriptor: parseDescriptor(c.faceDescriptor),
     })),
-  ];
+  ].filter((entry) => entry.descriptor);
 
   res.json({ entries });
 });
@@ -53,12 +64,13 @@ router.get('/descriptors', async (req, res) => {
 // lado del servidor, registra la asistencia/racha si es un cliente, y deja auditoría.
 router.post('/checkin', async (req, res) => {
   const { kind, id } = req.body || {};
-  if (!['user', 'client'].includes(kind) || !id) {
+  const targetId = Number(id);
+  if (!['user', 'client'].includes(kind) || !Number.isInteger(targetId) || targetId <= 0) {
     return res.status(400).json({ error: 'Identificación inválida.' });
   }
 
   if (kind === 'client') {
-    const client = await prisma.client.findUnique({ where: { id: Number(id) } });
+    const client = await prisma.client.findUnique({ where: { id: targetId } });
     if (!client) return res.status(404).json({ error: 'Cliente no encontrado.' });
 
     const { created } = await recordAttendanceIfNeeded(client.id);
@@ -78,7 +90,7 @@ router.post('/checkin', async (req, res) => {
     return;
   }
 
-  const user = await prisma.user.findUnique({ where: { id: Number(id) } });
+  const user = await prisma.user.findUnique({ where: { id: targetId } });
   if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
   await audit(user.id, 'FACE_RECOGNIZED', 'ingreso validado por FaceID', true);

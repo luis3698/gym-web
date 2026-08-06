@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import ImageUploader from './ImageUploader';
+import ConfirmModal from './ConfirmModal';
 import api, { errorMessage } from '../api';
 
 const emptyForm = { name: '', price: '', stock: '', category: '', image: null };
@@ -9,6 +10,7 @@ export default function ProductAdminModal({ products, onClose, onChanged }) {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
 
   const addProduct = async (e) => {
     e.preventDefault();
@@ -37,12 +39,8 @@ export default function ProductAdminModal({ products, onClose, onChanged }) {
 
   const removeProduct = async (id) => {
     setError('');
-    try {
-      await api.delete(`/products/${id}`);
-      onChanged(products.filter((p) => p.id !== id));
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await api.delete(`/products/${id}`);
+    onChanged(products.filter((p) => p.id !== id));
   };
 
   return (
@@ -75,7 +73,7 @@ export default function ProductAdminModal({ products, onClose, onChanged }) {
                 className="input w-20"
                 title="Stock"
               />
-              <button onClick={() => removeProduct(p.id)} className="text-sm text-red-500 hover:underline">Eliminar</button>
+              <button type="button" onClick={() => setPendingDelete(p)} className="text-sm text-red-500 hover:underline">Eliminar</button>
             </div>
           ))}
         </div>
@@ -92,6 +90,16 @@ export default function ProductAdminModal({ products, onClose, onChanged }) {
         </form>
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
+
+      {pendingDelete && (
+        <ConfirmModal
+          title="Eliminar producto"
+          message={`"${pendingDelete.name}" dejará de estar disponible en el catálogo. Las ventas ya registradas con este producto se conservan.`}
+          confirmLabel="Eliminar del catálogo"
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => removeProduct(pendingDelete.id)}
+        />
+      )}
     </Modal>
   );
 }

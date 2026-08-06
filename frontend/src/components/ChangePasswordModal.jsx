@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import api, { errorMessage } from '../api';
+import { PASSWORD_POLICY_TEXT, isStrongPassword } from '../constants';
 
 export default function ChangePasswordModal({ onClose }) {
   const [form, setForm] = useState({
@@ -17,6 +18,20 @@ export default function ChangePasswordModal({ onClose }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    // Comprobaciones locales antes de enviar, para dar respuesta inmediata; el servidor
+    // vuelve a validar todo de todos modos.
+    if (form.currentPassword !== form.currentPasswordConfirm) {
+      setError('La contraseña actual no coincide en ambos campos.');
+      return;
+    }
+    if (form.newPassword !== form.newPasswordConfirm) {
+      setError('La nueva contraseña no coincide en ambos campos.');
+      return;
+    }
+    if (!isStrongPassword(form.newPassword)) {
+      setError(PASSWORD_POLICY_TEXT);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -54,9 +69,7 @@ export default function ChangePasswordModal({ onClose }) {
             Confirmar nueva contraseña
             <input type="password" required value={form.newPasswordConfirm} onChange={set('newPasswordConfirm')} className="input" />
           </label>
-          <p className="text-xs text-slate-500">
-            Mínimo 8 caracteres, con mayúscula, minúscula, número y carácter especial.
-          </p>
+          <p className="text-xs text-slate-500">{PASSWORD_POLICY_TEXT}</p>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className="btn-secondary">Cancelar</button>

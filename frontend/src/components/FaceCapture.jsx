@@ -20,20 +20,39 @@ export default function FaceCapture({ descriptor, onCaptured, onClear, required 
       .catch(() => setModelsError('No fue posible cargar el motor de reconocimiento facial.'));
   }, []);
 
+  const unmountedRef = useRef(false);
+
   useEffect(() => {
-    return () => stopCamera(streamRef.current);
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      stopCamera(streamRef.current);
+      streamRef.current = null;
+    };
   }, []);
 
   const activateCamera = async () => {
     setCameraError('');
     try {
-      streamRef.current = await startCamera(videoRef.current);
+      const stream = await startCamera(videoRef.current);
+      // Si el modal se cerró mientras el navegador pedía permiso, hay que apagar este
+      // stream: la limpieza del efecto ya se ejecutó y nadie más lo liberaría, dejando
+      // la luz de la cámara encendida.
+      if (unmountedRef.current) {
+        stopCamera(stream);
+        return;
+      }
+      streamRef.current = stream;
       setCameraOn(true);
     } catch (err) {
       setCameraError(
         err?.name === 'NotAllowedError'
           ? 'Se denegó el permiso de la cámara. Actívelo en la configuración del navegador para continuar.'
-          : 'No fue posible acceder a la cámara. Verifique que esté conectada y disponible.'
+          : err?.name === 'NotFoundError'
+            ? 'No se detectó ninguna cámara conectada al equipo.'
+            : err?.name === 'NotReadableError'
+              ? 'La cámara está siendo usada por otra aplicación o pestaña. Ciérrela e intente de nuevo.'
+              : 'No fue posible acceder a la cámara. Verifique que esté conectada y disponible.'
       );
     }
   };
@@ -48,9 +67,10 @@ export default function FaceCapture({ descriptor, onCaptured, onClear, required 
         return;
       }
       stopCamera(streamRef.current);
+      streamRef.current = null;
       setCameraOn(false);
       onCaptured(result);
-    } catch (err) {
+    } catch {
       setCaptureError('Ocurrió un error al procesar el rostro. Intente de nuevo.');
     } finally {
       setBusy(false);

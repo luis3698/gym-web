@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import api, { errorMessage } from '../api';
-import { ACTION_LABELS, ROLES } from '../constants';
+import { ACTION_LABELS, ROLES, STAFF_ROLES } from '../constants';
 
 const fmtDateTime = (d) =>
   new Date(d).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -122,9 +122,11 @@ export default function AuditLogs() {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-sm text-slate-600">
             Rol
+            {/* Solo roles de personal: la auditoría registra acciones de usuarios del
+                sistema, así que filtrar por "Cliente" devolvía siempre "Rol inválido". */}
             <select value={filters.role} onChange={(e) => setRole(e.target.value)} className="input">
               <option value="">Todos los roles</option>
-              {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {Object.entries(STAFF_ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-sm text-slate-600">

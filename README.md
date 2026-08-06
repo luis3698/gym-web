@@ -97,8 +97,10 @@ npm install
 cp .env.example .env        # en Windows (PowerShell): copy .env.example .env
 ```
 
-Abre `backend/.env` y reemplaza `JWT_SECRET` por una cadena aleatoria propia (puede ser
-cualquier texto largo; se usa para firmar las sesiones). Ejemplo de cómo generar una:
+Abre `backend/.env` y reemplaza `JWT_SECRET` por una cadena aleatoria propia (se usa para
+firmar las sesiones). **Es obligatorio**: el servidor se niega a arrancar si la variable
+falta o si conserva el valor de ejemplo, porque cualquiera que conozca ese valor podría
+falsificar una sesión de administrador. Genera la tuya con:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -161,9 +163,10 @@ Definidas en `backend/.env` (ver `backend/.env.example`):
 | Variable | Descripción | Valor por defecto |
 |---|---|---|
 | `DATABASE_URL` | Ruta del archivo SQLite | `file:./dev.db` |
-| `JWT_SECRET` | Clave para firmar los tokens de sesión (cámbiala) | *(debes generar la tuya)* |
+| `JWT_SECRET` | Clave para firmar los tokens de sesión — **obligatoria**, el servidor no arranca sin ella ni con el valor de ejemplo | *(debes generar la tuya)* |
 | `PORT` | Puerto donde corre la API | `4000` |
 | `CORS_ORIGIN` | Origen permitido para CORS | `http://localhost:5173` |
+| `NODE_ENV` | Con `production`, la cookie de sesión se marca como `secure` (requiere HTTPS) | *(sin definir)* |
 
 ## Estructura del proyecto
 
@@ -226,7 +229,8 @@ gymmanager-pro/
 - Si el navegador bloquea la ventana emergente, puedes reabrirla manualmente con el botón
   **"🎥 Reconocimiento facial"** en la barra superior.
 - El registro de FaceID es **obligatorio al crear un cliente** (se usa para el control de
-  acceso) y **opcional para el personal**.
+  acceso) y **opcional para el personal** (se captura, si se desea, desde "Crear nuevo
+  usuario" en el menú de usuario).
 - Una vez validado el ingreso de una persona, no se le vuelve a procesar durante 5 minutos,
   para evitar registros duplicados.
 
@@ -262,6 +266,13 @@ gymmanager-pro/
   el sitio; revísalo en la configuración del navegador y recarga la página.
 - **Puerto ocupado**: si el `4000` o el `5173` ya están en uso, cambia `PORT` en
   `backend/.env` (y ajusta el proxy en `frontend/vite.config.js` si cambias el del backend).
+  El backend detecta el puerto ocupado y lo indica en la consola al arrancar.
+- **El backend no arranca y muestra "Falta configurar JWT_SECRET"**: genera una clave
+  propia con el comando de la sección [Variables de entorno](#variables-de-entorno) y
+  pégala en `backend/.env`. Al cambiarla, las sesiones abiertas dejan de ser válidas y hay
+  que volver a iniciar sesión.
+- **La sesión se cierra sola y vuelve al login**: los tokens duran 8 horas; al vencer, la
+  aplicación cierra la sesión y redirige al login automáticamente.
 
 ## Licencia
 

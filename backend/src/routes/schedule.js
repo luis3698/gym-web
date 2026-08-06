@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { audit } = require('../utils');
+const { audit, optionalString } = require('../utils');
 
 const router = express.Router();
 
@@ -22,8 +22,9 @@ router.get('/', async (req, res) => {
 
 function validateEventBody(body) {
   const { title, category, dayOfWeek, startTime, endTime } = body || {};
-  if (!title || !category) return 'El título y la categoría son obligatorios.';
-  if (dayOfWeek === undefined || dayOfWeek === null || Number(dayOfWeek) < 0 || Number(dayOfWeek) > 6) {
+  if (!optionalString(title) || !optionalString(category)) return 'El título y la categoría son obligatorios.';
+  const day = Number(dayOfWeek);
+  if (dayOfWeek === undefined || dayOfWeek === null || !Number.isInteger(day) || day < 0 || day > 6) {
     return 'Debe seleccionar un día de la semana válido.';
   }
   if (!TIME_RE.test(startTime) || !TIME_RE.test(endTime)) {
@@ -40,9 +41,9 @@ router.post('/', requireRole(...STAFF_ROLES), async (req, res) => {
   const { title, description, category, image, dayOfWeek, startTime, endTime } = req.body;
   const event = await prisma.scheduleEvent.create({
     data: {
-      title,
-      description: description || null,
-      category,
+      title: optionalString(title),
+      description: optionalString(description),
+      category: optionalString(category),
       image: image || null,
       dayOfWeek: Number(dayOfWeek),
       startTime,
@@ -69,10 +70,10 @@ router.put('/:id', requireRole(...STAFF_ROLES), async (req, res) => {
   const event = await prisma.scheduleEvent.update({
     where: { id },
     data: {
-      title,
-      description: description || null,
-      category,
-      image: image !== undefined ? image : existing.image,
+      title: optionalString(title),
+      description: optionalString(description),
+      category: optionalString(category),
+      image: image === undefined ? existing.image : image || null,
       dayOfWeek: Number(dayOfWeek),
       startTime,
       endTime,

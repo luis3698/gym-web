@@ -40,6 +40,18 @@ export const PAYMENT_METHODS = {
 
 export const BLOOD_TYPES = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
 
+// Misma política que valida el backend (backend/src/utils.js): mínimo 8 caracteres, una
+// mayúscula, una minúscula, un número y un carácter especial. Se replica aquí para
+// avisar antes de enviar el formulario, no para reemplazar la validación del servidor.
+export const PASSWORD_POLICY_TEXT =
+  'La contraseña debe tener mínimo 8 caracteres, una mayúscula, una minúscula, un número y un carácter especial.';
+
+const PASSWORD_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+
+export function isStrongPassword(pw) {
+  return typeof pw === 'string' && PASSWORD_RE.test(pw);
+}
+
 export const SEX_OPTIONS = ['Masculino', 'Femenino', 'Otro'];
 
 // Registro de actividad: etiquetas legibles para cada tipo de acción auditada.

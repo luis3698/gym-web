@@ -24,7 +24,7 @@ const rolesAllowed = {
   '/cronograma': ['CLIENTE'],
 };
 
-export default function Sidebar({ open, role }) {
+export default function Sidebar({ open, role, onNavigate }) {
   return (
     <aside
       className={`fixed inset-y-0 left-0 z-40 w-64 transform overflow-y-auto bg-slate-900 text-slate-100 transition-transform duration-200 md:static md:translate-x-0 ${
@@ -42,6 +42,9 @@ export default function Sidebar({ open, role }) {
               key={l.to}
               to={l.to}
               end={l.end}
+              // En móvil el menú se superpone al contenido: si no se cierra al navegar,
+              // el usuario llega a la nueva página con el panel tapándola.
+              onClick={onNavigate}
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   isActive ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-800'

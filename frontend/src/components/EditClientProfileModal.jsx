@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import api, { errorMessage } from '../api';
-import { SEX_OPTIONS } from '../constants';
+import { SEX_OPTIONS, PASSWORD_POLICY_TEXT, isStrongPassword } from '../constants';
 
 // "Editar perfil" del rol Cliente: datos personales (nombre, apellido, edad, género) y,
 // opcionalmente, cambio de contraseña (se pide dos veces para validar que coincidan).
@@ -25,6 +25,13 @@ export default function EditClientProfileModal({ user, onClose, onSaved }) {
     const wantsPasswordChange = newPassword || newPasswordConfirm;
     if (wantsPasswordChange && newPassword !== newPasswordConfirm) {
       setError('La nueva contraseña no coincide en ambos campos.');
+      return;
+    }
+    // La contraseña se valida ANTES de guardar los datos personales: como son dos
+    // peticiones distintas, una contraseña débil dejaba el perfil ya actualizado y
+    // mostraba un error, dando a entender que no se había guardado nada.
+    if (wantsPasswordChange && !isStrongPassword(newPassword)) {
+      setError(PASSWORD_POLICY_TEXT);
       return;
     }
 
@@ -90,7 +97,7 @@ export default function EditClientProfileModal({ user, onClose, onSaved }) {
             Confirmar nueva contraseña
             <input type="password" value={newPasswordConfirm} onChange={(e) => setNewPasswordConfirm(e.target.value)} className="input" />
           </label>
-          <p className="text-xs text-slate-500">Mínimo 8 caracteres, mayúscula, minúscula, número y carácter especial.</p>
+          <p className="text-xs text-slate-500">{PASSWORD_POLICY_TEXT}</p>
         </div>
 
         {error && <p className="text-sm text-red-600">{error}</p>}

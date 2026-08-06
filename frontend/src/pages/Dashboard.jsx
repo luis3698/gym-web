@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import { useAuth } from '../AuthContext';
 
 const currency = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
@@ -8,9 +8,17 @@ const currency = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
 export default function Dashboard() {
   const { user } = useAuth();
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/dashboard').then(({ data }) => setData(data));
+    let cancelled = false;
+    api
+      .get('/dashboard')
+      .then(({ data }) => !cancelled && setData(data))
+      .catch((err) => !cancelled && setError(errorMessage(err, 'No fue posible cargar el panel.')));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (
@@ -19,6 +27,10 @@ export default function Dashboard() {
         <h1 className="text-2xl font-bold text-slate-800">Hola, {user.firstName} 👋</h1>
         <p className="text-sm text-slate-500">Resumen general del gimnasio</p>
       </div>
+
+      {error && (
+        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+      )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi label="Usuarios activos" value={data?.kpis.activeUsers ?? '—'} icon="👥" />

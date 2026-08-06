@@ -77,7 +77,7 @@ export default function ManageUsersModal({ onClose }) {
   );
 }
 
-function UserDetail({ user, onBack, onUpdated, onDeleted, onClose, currentUserId, onSelfLogout }) {
+function UserDetail({ user, onBack, onUpdated, onDeleted, onClose, currentUserId }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ ...user });
   const [error, setError] = useState('');

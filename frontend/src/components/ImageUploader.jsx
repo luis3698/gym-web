@@ -55,17 +55,25 @@ export default function ImageUploader({ value, onChange, label = 'foto', round =
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Un archivo dañado o que el navegador no sabe decodificar hacía fallar la promesa sin
+  // que nadie la atrapara: la consola mostraba el error y la interfaz se quedaba callada.
+  const [error, setError] = useState('');
 
   const onFileSelected = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const dataUrl = await readFileAsDataUrl(file);
-    setRawImage(dataUrl);
-    setCrop({ x: 0, y: 0 });
-    setZoom(1);
-    setAspect(defaultAspect);
-    setCropping(true);
+    setError('');
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setRawImage(dataUrl);
+      setCrop({ x: 0, y: 0 });
+      setZoom(1);
+      setAspect(defaultAspect);
+      setCropping(true);
+    } catch {
+      setError('No fue posible leer el archivo seleccionado. Elija una imagen válida.');
+    }
   };
 
   const onCropComplete = useCallback((_area, areaPixels) => {
@@ -75,11 +83,14 @@ export default function ImageUploader({ value, onChange, label = 'foto', round =
   const apply = async () => {
     if (!croppedAreaPixels) return;
     setBusy(true);
+    setError('');
     try {
       const dataUrl = await getCroppedImage(rawImage, croppedAreaPixels);
       onChange(dataUrl);
       setCropping(false);
       setRawImage(null);
+    } catch {
+      setError('No fue posible procesar la imagen. Intente con otro archivo.');
     } finally {
       setBusy(false);
     }
@@ -88,6 +99,7 @@ export default function ImageUploader({ value, onChange, label = 'foto', round =
   const cancel = () => {
     setCropping(false);
     setRawImage(null);
+    setError('');
   };
 
   const boxSize = compact ? 'h-10 w-10' : 'h-20 w-20';
@@ -115,6 +127,7 @@ export default function ImageUploader({ value, onChange, label = 'foto', round =
           </button>
         )}
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onFileSelected} />
+        {error && !cropping && <p className="text-xs text-red-600">{error}</p>}
       </div>
 
       {cropping && (
@@ -163,6 +176,8 @@ export default function ImageUploader({ value, onChange, label = 'foto', round =
                 className="flex-1"
               />
             </label>
+
+            {error && <p className="text-sm text-red-600">{error}</p>}
 
             <div className="flex justify-end gap-2">
               <button type="button" onClick={cancel} className="btn-secondary">Cancelar</button>

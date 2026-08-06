@@ -2,7 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const prisma = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { audit, sanitizeClient, isValidEmail, isStrongPassword } = require('../utils');
+const { audit, sanitizeClient, isValidEmail, isStrongPassword, optionalString, optionalInt } = require('../utils');
 
 const router = express.Router();
 
@@ -15,6 +15,19 @@ function requireClientSession(req, res, next) {
   next();
 }
 
+// face-api.js produce siempre un descriptor de 128 números finitos. Validar la forma
+// evita guardar basura que luego rompería la comparación en la ventana de FaceID
+// (euclideanDistance con longitudes distintas da resultados sin sentido).
+const FACE_DESCRIPTOR_LENGTH = 128;
+
+function isValidFaceDescriptor(descriptor) {
+  return (
+    Array.isArray(descriptor) &&
+    descriptor.length === FACE_DESCRIPTOR_LENGTH &&
+    descriptor.every((n) => typeof n === 'number' && Number.isFinite(n))
+  );
+}
+
 // --- Autoservicio del portal del cliente (deben registrarse antes de "/:id", si no
 // Express interpretaría "me" como un id) ---
 
@@ -22,12 +35,21 @@ function requireClientSession(req, res, next) {
 // menú superior del cliente.
 router.put('/me', requireClientSession, async (req, res) => {
   const { firstName, lastName, age, sex } = req.body || {};
-  if (!firstName || !lastName) {
+  if (!optionalString(firstName) || !optionalString(lastName)) {
     return res.status(400).json({ error: 'Nombre y apellido son obligatorios.' });
+  }
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
   }
   const client = await prisma.client.update({
     where: { id: req.user.id },
-    data: { firstName, lastName, age: age ? Number(age) : null, sex },
+    data: {
+      firstName: optionalString(firstName),
+      lastName: optionalString(lastName),
+      age: parsedAge,
+      sex: optionalString(sex),
+    },
   });
   res.json({ client: sanitizeClient(client) });
 });
@@ -104,42 +126,55 @@ router.post('/', requireRole('ADMIN', 'CAJA'), async (req, res) => {
     faceDescriptor,
   } = req.body || {};
 
-  if (!firstName || !lastName || !documentId) {
+  const name = optionalString(firstName);
+  const surname = optionalString(lastName);
+  const doc = optionalString(documentId);
+  const mail = optionalString(email);
+
+  if (!name || !surname || !doc) {
     return res.status(400).json({ error: 'Nombre, apellido y número de identidad son obligatorios.' });
   }
-  if (email && !isValidEmail(email)) {
+  if (mail && !isValidEmail(mail)) {
     return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido.' });
   }
-  if (!Array.isArray(faceDescriptor) || faceDescriptor.length === 0) {
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
+  }
+  if (!isValidFaceDescriptor(faceDescriptor)) {
     return res.status(400).json({ error: 'El registro de FaceID es obligatorio para los clientes.' });
   }
 
-  const dup = await prisma.client.findUnique({ where: { documentId } });
+  const dup = await prisma.client.findUnique({ where: { documentId: doc } });
   if (dup) return res.status(409).json({ error: 'Ya existe un cliente con ese número de identidad.' });
+  if (mail) {
+    const dupMail = await prisma.client.findUnique({ where: { email: mail } });
+    if (dupMail) return res.status(409).json({ error: 'Ya existe un cliente con ese correo electrónico.' });
+  }
 
   // Acceso al portal del cliente (rol Cliente): la contraseña por defecto es el
   // documento de identidad; el personal puede escribir una distinta en el formulario.
-  const portalPassword = password || documentId;
+  const portalPassword = optionalString(password) || doc;
   const hash = await bcrypt.hash(String(portalPassword), 10);
 
   const client = await prisma.client.create({
     data: {
-      firstName,
-      lastName,
-      documentId,
-      sex,
-      age: age ? Number(age) : null,
-      phone,
-      email,
-      emergencyContactName,
-      emergencyContactPhone,
-      photo,
+      firstName: name,
+      lastName: surname,
+      documentId: doc,
+      sex: optionalString(sex),
+      age: parsedAge,
+      phone: optionalString(phone),
+      email: mail,
+      emergencyContactName: optionalString(emergencyContactName),
+      emergencyContactPhone: optionalString(emergencyContactPhone),
+      photo: photo || null,
       password: hash,
       faceDescriptor: JSON.stringify(faceDescriptor),
       faceEnrolledAt: new Date(),
     },
   });
-  await audit(req.user.id, 'CLIENT_CREATED', documentId, true);
+  await audit(req.user.id, 'CLIENT_CREATED', doc, true);
   res.status(201).json({ client: sanitizeClient(client) });
 });
 
@@ -151,32 +186,46 @@ router.put('/:id', requireRole('ADMIN', 'CAJA'), async (req, res) => {
 
   const { firstName, lastName, documentId, sex, age, phone, email, emergencyContactName, emergencyContactPhone, photo } =
     req.body || {};
-  if (!firstName || !lastName || !documentId) {
+
+  const name = optionalString(firstName);
+  const surname = optionalString(lastName);
+  const doc = optionalString(documentId);
+  const mail = optionalString(email);
+
+  if (!name || !surname || !doc) {
     return res.status(400).json({ error: 'Nombre, apellido y número de identidad son obligatorios.' });
   }
-  if (email && !isValidEmail(email)) {
+  if (mail && !isValidEmail(mail)) {
     return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido.' });
   }
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
+  }
 
-  const dup = await prisma.client.findFirst({ where: { documentId, NOT: { id } } });
+  const dup = await prisma.client.findFirst({ where: { documentId: doc, NOT: { id } } });
   if (dup) return res.status(409).json({ error: 'Ya existe otro cliente con ese número de identidad.' });
+  if (mail) {
+    const dupMail = await prisma.client.findFirst({ where: { email: mail, NOT: { id } } });
+    if (dupMail) return res.status(409).json({ error: 'Ya existe otro cliente con ese correo electrónico.' });
+  }
 
   const client = await prisma.client.update({
     where: { id },
     data: {
-      firstName,
-      lastName,
-      documentId,
-      sex,
-      age: age ? Number(age) : null,
-      phone,
-      email,
-      emergencyContactName,
-      emergencyContactPhone,
-      photo,
+      firstName: name,
+      lastName: surname,
+      documentId: doc,
+      sex: optionalString(sex),
+      age: parsedAge,
+      phone: optionalString(phone),
+      email: mail,
+      emergencyContactName: optionalString(emergencyContactName),
+      emergencyContactPhone: optionalString(emergencyContactPhone),
+      photo: photo || null,
     },
   });
-  await audit(req.user.id, 'CLIENT_UPDATED', documentId, true);
+  await audit(req.user.id, 'CLIENT_UPDATED', doc, true);
   res.json({ client: sanitizeClient(client) });
 });
 
@@ -185,7 +234,7 @@ router.put('/:id', requireRole('ADMIN', 'CAJA'), async (req, res) => {
 router.put('/:id/face', requireRole('ADMIN', 'CAJA'), async (req, res) => {
   const id = Number(req.params.id);
   const { faceDescriptor } = req.body || {};
-  if (!Array.isArray(faceDescriptor) || faceDescriptor.length === 0) {
+  if (!isValidFaceDescriptor(faceDescriptor)) {
     return res.status(400).json({ error: 'No se recibió un descriptor facial válido.' });
   }
   const existing = await prisma.client.findUnique({ where: { id } });

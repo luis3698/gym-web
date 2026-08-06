@@ -4,6 +4,20 @@ const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 
+// Sin JWT_SECRET, jwt.sign lanza un error genérico en el primer login ("secretOrPrivateKey
+// must have a value") que no explica qué falta. Se verifica al arrancar, con un mensaje
+// accionable, y se rechaza el valor de ejemplo para no firmar sesiones con una clave pública.
+const PLACEHOLDER_SECRET = 'replace-with-a-long-random-secret';
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET === PLACEHOLDER_SECRET) {
+  console.error(
+    '\n[GymManager Pro] Falta configurar JWT_SECRET en backend/.env.\n' +
+      'Genere una clave propia con:\n' +
+      '  node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"\n' +
+      'y péguela en la variable JWT_SECRET del archivo backend/.env.\n'
+  );
+  process.exit(1);
+}
+
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
 const tariffRoutes = require('./routes/tariffs');
@@ -50,16 +64,41 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   console.error(err);
   if (err.code === 'P2002') {
-    return res.status(409).json({ error: 'Ya existe un registro con ese valor único.' });
+    const fields = err.meta?.target;
+    const field = Array.isArray(fields) ? fields[0] : fields;
+    const labels = { email: 'correo electrónico', documentId: 'número de identidad', username: 'nombre de usuario', name: 'nombre' };
+    const label = labels[field];
+    return res.status(409).json({
+      error: label ? `Ya existe un registro con ese ${label}.` : 'Ya existe un registro con ese valor único.',
+    });
   }
   if (err.code === 'P2003' || err.code === 'P2014') {
     return res.status(409).json({ error: 'No se puede eliminar: el registro tiene información relacionada.' });
   }
+  if (err.code === 'P2025') {
+    return res.status(404).json({ error: 'El registro solicitado ya no existe.' });
+  }
+  // Solo los errores marcados explícitamente con un `status` llevan su mensaje al
+  // cliente; los inesperados (500) se responden en genérico para no filtrar detalles
+  // internos (rutas, SQL, nombres de columnas) en la respuesta HTTP.
   const status = err.status || 500;
-  res.status(status).json({ error: err.message || 'Error interno del servidor.' });
+  const message = status === 500 ? 'Error interno del servidor.' : err.message || 'Error interno del servidor.';
+  res.status(status).json({ error: message });
 });
 
-const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => {
+const PORT = Number(process.env.PORT) || 4000;
+const server = app.listen(PORT, () => {
   console.log(`GymManager Pro API escuchando en http://localhost:${PORT}`);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(
+      `\n[GymManager Pro] El puerto ${PORT} ya está en uso.\n` +
+        'Cierre el proceso que lo ocupa o cambie PORT en backend/.env\n' +
+        '(recuerde ajustar también el proxy de frontend/vite.config.js).\n'
+    );
+    process.exit(1);
+  }
+  throw err;
 });

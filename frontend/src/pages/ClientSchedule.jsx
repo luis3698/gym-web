@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import { DAYS_OF_WEEK } from '../constants';
 
 export default function ClientSchedule() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/schedule').then(({ data }) => setEvents(data.events)).finally(() => setLoading(false));
+    let cancelled = false;
+    api
+      .get('/schedule')
+      .then(({ data }) => !cancelled && setEvents(data.events))
+      .catch((err) => !cancelled && setError(errorMessage(err, 'No fue posible cargar el cronograma.')))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const todayDow = new Date().getDay();
@@ -18,6 +27,8 @@ export default function ClientSchedule() {
         <h1 className="text-2xl font-bold text-slate-800">Cronograma de actividades</h1>
         <p className="text-sm text-slate-500">Programación semanal de clases y actividades del gimnasio.</p>
       </div>
+
+      {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {loading ? (
         <p className="text-sm text-slate-500">Cargando…</p>

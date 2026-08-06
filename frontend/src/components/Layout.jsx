@@ -13,7 +13,7 @@ export default function Layout() {
 
   return (
     <div className="flex min-h-screen bg-slate-100">
-      <Sidebar open={sidebarOpen} role={user.role} />
+      <Sidebar open={sidebarOpen} role={user.role} onNavigate={() => setSidebarOpen(false)} />
       {sidebarOpen && (
         <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}

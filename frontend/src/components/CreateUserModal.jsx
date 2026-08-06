@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import ImageUploader from './ImageUploader';
+import FaceCapture from './FaceCapture';
 import api, { errorMessage } from '../api';
-import { BLOOD_TYPES, STAFF_ROLES, SEX_OPTIONS } from '../constants';
+import { BLOOD_TYPES, STAFF_ROLES, SEX_OPTIONS, PASSWORD_POLICY_TEXT, isStrongPassword } from '../constants';
 
-// El personal (Administrador/Caja/Entrenador) no requiere FaceID: el control de
-// acceso biométrico solo aplica al rol Cliente.
+// El FaceID es OPCIONAL para el personal (obligatorio solo para clientes): si se
+// registra, la ventana de reconocimiento también valida su ingreso al gimnasio.
 const emptyForm = {
   photo: null,
   role: '',
@@ -19,6 +20,7 @@ const emptyForm = {
   username: '',
   password: '',
   bloodType: '',
+  faceDescriptor: null,
 };
 
 export default function CreateUserModal({ onClose, onCreated }) {
@@ -30,6 +32,10 @@ export default function CreateUserModal({ onClose, onCreated }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (!isStrongPassword(form.password)) {
+      setError(PASSWORD_POLICY_TEXT);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -100,9 +106,18 @@ export default function CreateUserModal({ onClose, onCreated }) {
           <label className="col-span-2 flex flex-col gap-1 text-left text-sm text-slate-600">
             Contraseña *
             <input type="password" required value={form.password} onChange={set('password')} className="input" />
-            <span className="text-xs text-slate-500">Mínimo 8 caracteres, mayúscula, minúscula, número y carácter especial.</span>
+            <span className="text-xs text-slate-500">{PASSWORD_POLICY_TEXT}</span>
           </label>
         </div>
+
+        <FaceCapture
+          descriptor={form.faceDescriptor}
+          onCaptured={(descriptor) => setForm((f) => ({ ...f, faceDescriptor: descriptor }))}
+          onClear={() => setForm((f) => ({ ...f, faceDescriptor: null }))}
+        />
+        <p className="-mt-1 text-xs text-slate-400">
+          Opcional para el personal. Si se registra, la ventana de reconocimiento facial también validará su ingreso.
+        </p>
 
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2 pt-2">

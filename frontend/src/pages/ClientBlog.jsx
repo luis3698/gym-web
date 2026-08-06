@@ -1,14 +1,23 @@
 import { useEffect, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 
 const fmt = (d) => new Date(d).toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' });
 
 export default function ClientBlog() {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/blog').then(({ data }) => setPosts(data.posts)).finally(() => setLoading(false));
+    let cancelled = false;
+    api
+      .get('/blog')
+      .then(({ data }) => !cancelled && setPosts(data.posts))
+      .catch((err) => !cancelled && setError(errorMessage(err, 'No fue posible cargar las publicaciones.')))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (
@@ -17,6 +26,8 @@ export default function ClientBlog() {
         <h1 className="text-2xl font-bold text-slate-800">Información general</h1>
         <p className="text-sm text-slate-500">Novedades, eventos y noticias del gimnasio.</p>
       </div>
+
+      {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {loading ? (
         <p className="text-sm text-slate-500">Cargando…</p>

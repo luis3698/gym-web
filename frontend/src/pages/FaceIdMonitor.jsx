@@ -19,13 +19,19 @@ export default function FaceIdMonitor() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const entriesRef = useRef([]);
-  const busyRef = useRef(false);
-  const scanTimerRef = useRef(null);
   const recentlyRecognizedRef = useRef(new Map()); // `${kind}:${id}` -> timestamp del último ingreso validado
+  // Instante hasta el que el bucle no debe escanear, porque hay un resultado en
+  // pantalla. Es un ref y no estado a propósito: el bucle vive en un único efecto que
+  // no se reinicia con cada cambio de fase (antes cada setPhase lo desmontaba y
+  // cancelaba el temporizador que debía devolverlo a "escaneando", dejando la ventana
+  // congelada para siempre en "Rostro no reconocido").
+  const pausedUntilRef = useRef(0);
 
+  const [ready, setReady] = useState(false); // cámara y modelos operativos
   const [phase, setPhase] = useState('loading'); // loading | scanning | matched | no-match | error
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState(null);
+  const [enrolledCount, setEnrolledCount] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -34,15 +40,25 @@ export default function FaceIdMonitor() {
       try {
         await loadFaceApiModels();
         const { data } = await api.get('/face/descriptors');
-        entriesRef.current = data.entries;
         if (cancelled) return;
-        streamRef.current = await startCamera(videoRef.current);
+        entriesRef.current = data.entries;
+        setEnrolledCount(data.entries.length);
+        const stream = await startCamera(videoRef.current);
+        // Si el componente se desmontó mientras se pedía la cámara (o en el doble
+        // montaje de StrictMode en desarrollo), hay que apagar este stream: si no, la
+        // cámara queda encendida sin nadie que la libere.
+        if (cancelled) {
+          stopCamera(stream);
+          return;
+        }
+        streamRef.current = stream;
         setPhase('scanning');
+        setReady(true);
       } catch (err) {
         if (cancelled) return;
         setErrorMsg(
-          err?.name === 'NotAllowedError'
-            ? 'Se denegó el permiso de la cámara. Actívelo en la configuración del navegador y recargue esta ventana.'
+          err?.name === 'NotAllowedError' || err?.name === 'NotFoundError'
+            ? 'No se pudo usar la cámara: revise que esté conectada y que el navegador tenga permiso para este sitio, y recargue esta ventana.'
             : 'No fue posible iniciar la cámara o el motor de reconocimiento facial.'
         );
         setPhase('error');
@@ -51,80 +67,125 @@ export default function FaceIdMonitor() {
     init();
 
     const refreshEntries = setInterval(() => {
-      api.get('/face/descriptors').then(({ data }) => {
-        entriesRef.current = data.entries;
-      }).catch(() => {});
+      api
+        .get('/face/descriptors')
+        .then(({ data }) => {
+          entriesRef.current = data.entries;
+          setEnrolledCount(data.entries.length);
+        })
+        .catch(() => {});
     }, ENTRIES_REFRESH_MS);
 
     return () => {
       cancelled = true;
       clearInterval(refreshEntries);
-      clearTimeout(scanTimerRef.current);
       stopCamera(streamRef.current);
+      streamRef.current = null;
     };
   }, []);
 
+  // Un único bucle de escaneo mientras la cámara esté lista. Las pausas para mostrar
+  // un resultado se manejan dentro del propio bucle (pausedUntilRef), nunca
+  // desmontándolo, para que siempre exista alguien que lo reanude.
   useEffect(() => {
-    if (phase !== 'scanning') return;
+    if (!ready) return undefined;
 
     let cancelled = false;
-    async function scanLoop() {
-      if (cancelled || busyRef.current) return;
-      busyRef.current = true;
+    let timer = null;
+
+    const schedule = (ms) => {
+      if (!cancelled) timer = setTimeout(tick, ms);
+    };
+
+    async function tick() {
+      if (cancelled) return;
+
+      const waitLeft = pausedUntilRef.current - Date.now();
+      if (waitLeft > 0) {
+        schedule(waitLeft);
+        return;
+      }
+      setPhase('scanning');
+
       try {
         const video = videoRef.current;
-        if (video && video.readyState >= 2) {
+        if (video && video.readyState >= 2 && entriesRef.current.length > 0) {
           const descriptor = await captureFaceDescriptor(video);
-          if (descriptor && entriesRef.current.length > 0) {
+          if (cancelled) return;
+
+          if (descriptor) {
             const match = findBestMatch(descriptor, entriesRef.current);
             if (match) {
               const key = `${match.entry.kind}:${match.entry.id}`;
               const lastSeenAt = recentlyRecognizedRef.current.get(key);
-              const now = Date.now();
-              if (lastSeenAt && now - lastSeenAt < RECOGNITION_COOLDOWN_MS) {
-                // Ya se validó su ingreso hace menos de 5 minutos: se ignora en
-                // silencio (ni se muestra ni se vuelve a registrar) y se sigue escaneando.
-                busyRef.current = false;
-                if (!cancelled) scanTimerRef.current = setTimeout(scanLoop, SCAN_INTERVAL_MS);
+              // Ya se validó su ingreso hace menos de 5 minutos: se ignora en silencio
+              // (ni se muestra ni se vuelve a registrar) y se sigue escaneando.
+              if (!lastSeenAt || Date.now() - lastSeenAt >= RECOGNITION_COOLDOWN_MS) {
+                const confirmed = await handleMatch(match.entry);
+                if (cancelled) return;
+                // El cooldown solo se aplica si el servidor confirmó el ingreso; si la
+                // petición falló, se reintenta pronto en vez de bloquear a la persona
+                // durante cinco minutos sin haber registrado nada.
+                if (confirmed) recentlyRecognizedRef.current.set(key, Date.now());
+                pausedUntilRef.current = Date.now() + MATCH_DISPLAY_MS;
+                schedule(MATCH_DISPLAY_MS);
                 return;
               }
-              recentlyRecognizedRef.current.set(key, now);
-              await handleMatch(match.entry);
-              busyRef.current = false;
-              return;
-            }
-            if (!cancelled) {
+            } else {
               setPhase('no-match');
-              setTimeout(() => !cancelled && setPhase('scanning'), NO_MATCH_DISPLAY_MS);
-              busyRef.current = false;
+              pausedUntilRef.current = Date.now() + NO_MATCH_DISPLAY_MS;
+              schedule(NO_MATCH_DISPLAY_MS);
               return;
             }
           }
         }
       } catch {
-        // se ignora un fallo puntual de detección; el loop reintenta en el próximo ciclo
+        // se ignora un fallo puntual de detección; el bucle reintenta en el próximo ciclo
       }
-      busyRef.current = false;
-      if (!cancelled) scanTimerRef.current = setTimeout(scanLoop, SCAN_INTERVAL_MS);
+      schedule(SCAN_INTERVAL_MS);
     }
-    scanTimerRef.current = setTimeout(scanLoop, SCAN_INTERVAL_MS);
+
+    schedule(SCAN_INTERVAL_MS);
 
     return () => {
       cancelled = true;
-      clearTimeout(scanTimerRef.current);
+      clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
+  }, [ready]);
 
+  // Purga las marcas de cooldown ya vencidas: la ventana permanece abierta durante
+  // toda la jornada y el mapa crecería sin límite con cada persona reconocida.
+  useEffect(() => {
+    const cleanup = setInterval(() => {
+      const limit = Date.now() - RECOGNITION_COOLDOWN_MS;
+      for (const [key, seenAt] of recentlyRecognizedRef.current) {
+        if (seenAt < limit) recentlyRecognizedRef.current.delete(key);
+      }
+    }, RECOGNITION_COOLDOWN_MS);
+    return () => clearInterval(cleanup);
+  }, []);
+
+  // Devuelve true si el servidor confirmó la identificación (y registró la asistencia).
   const handleMatch = async (entry) => {
     try {
       const { data } = await api.post('/face/checkin', { kind: entry.kind, id: entry.id });
       setResult({ ...data.matched, attendance: data.attendance });
+      setPhase('matched');
+      return true;
     } catch {
-      setResult({ kind: entry.kind, id: entry.id, firstName: entry.firstName, lastName: entry.lastName, photo: entry.photo, role: entry.role });
+      setResult({
+        kind: entry.kind,
+        id: entry.id,
+        firstName: entry.firstName,
+        lastName: entry.lastName,
+        photo: entry.photo,
+        role: entry.role,
+        offline: true,
+      });
+      setPhase('matched');
+      return false;
     }
-    setPhase('matched');
-    setTimeout(() => setPhase('scanning'), MATCH_DISPLAY_MS);
   };
 
   return (
@@ -182,13 +243,26 @@ export default function FaceIdMonitor() {
                 🔥 Racha: {result.attendance.streak.current} día(s)
               </p>
             )}
+            {result.offline && (
+              <p className="mt-2 text-xs text-amber-200">
+                Sin conexión con el servidor: no se pudo registrar la asistencia.
+              </p>
+            )}
           </Overlay>
         )}
       </div>
 
+      {ready && enrolledCount === 0 && (
+        <p className="mt-3 max-w-sm rounded-md border border-amber-700 bg-amber-950/60 px-3 py-2 text-center text-xs text-amber-200">
+          No hay ningún rostro registrado todavía. Registre clientes desde "Registro de usuarios" para poder validar
+          ingresos.
+        </p>
+      )}
+
       <p className="mt-4 max-w-sm text-center text-xs text-slate-500">
         Esta ventana debe permanecer abierta mientras la sesión esté activa. Valida el ingreso de personal y clientes
         mediante reconocimiento facial.
+        {enrolledCount > 0 && ` · ${enrolledCount} rostro(s) registrado(s).`}
       </p>
     </div>
   );

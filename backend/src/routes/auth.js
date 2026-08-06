@@ -12,6 +12,9 @@ const LOCK_MINUTES = 5;
 const COOKIE_OPTS = {
   httpOnly: true,
   sameSite: 'lax',
+  // En desarrollo la app corre sobre http://localhost, donde `secure` impediría que el
+  // navegador guardara la cookie; en producción (HTTPS) sí se exige.
+  secure: process.env.NODE_ENV === 'production',
   maxAge: 1000 * 60 * 60 * 8, // 8 horas
 };
 
@@ -85,7 +88,10 @@ router.post('/login', async (req, res) => {
 
 router.post('/logout', requireAuth, async (req, res) => {
   if (req.user.kind === 'user') await audit(req.user.id, 'LOGOUT', null, true);
-  res.clearCookie('token');
+  // clearCookie solo borra la cookie si recibe los mismos atributos con los que se
+  // creó (httpOnly/sameSite/secure); `maxAge` no aplica al borrarla.
+  const { maxAge, ...clearOpts } = COOKIE_OPTS;
+  res.clearCookie('token', clearOpts);
   res.json({ ok: true });
 });
 

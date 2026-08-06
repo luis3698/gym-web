@@ -18,15 +18,30 @@ router.get('/', async (req, res) => {
   }
 
   const where = {};
-  if (userId) where.userId = Number(userId);
+  if (userId) {
+    const id = Number(userId);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Usuario inválido.' });
+    }
+    where.userId = id;
+  }
   if (role) where.user = { role };
   if (from || to) {
     where.createdAt = {};
-    if (from) where.createdAt.gte = parseLocalDate(from);
+    if (from) {
+      const start = parseLocalDate(from);
+      if (!start) return res.status(400).json({ error: 'La fecha "desde" no es válida.' });
+      where.createdAt.gte = start;
+    }
     if (to) {
       const end = parseLocalDate(to);
+      if (!end) return res.status(400).json({ error: 'La fecha "hasta" no es válida.' });
+      // El filtro es inclusivo: se toma hasta la medianoche del día siguiente.
       end.setDate(end.getDate() + 1);
       where.createdAt.lt = end;
+    }
+    if (where.createdAt.gte && where.createdAt.lt && where.createdAt.gte >= where.createdAt.lt) {
+      return res.status(400).json({ error: 'La fecha "desde" debe ser anterior o igual a la fecha "hasta".' });
     }
   }
 

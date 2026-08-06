@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import MembershipModal from '../components/MembershipModal';
 
 const statusStyles = {
@@ -19,12 +19,21 @@ export default function Memberships() {
   const [loading, setLoading] = useState(true);
   const [document, setDocument] = useState('');
   const [selected, setSelected] = useState(null);
+  const [error, setError] = useState('');
 
+  // Sin try/catch, un fallo de red dejaba "Cargando…" en pantalla para siempre y el
+  // error solo aparecía en la consola del navegador.
   const load = async () => {
     setLoading(true);
-    const { data } = await api.get('/memberships/board', { params: { document } });
-    setClients(data.clients);
-    setLoading(false);
+    setError('');
+    try {
+      const { data } = await api.get('/memberships/board', { params: { document } });
+      setClients(data.clients);
+    } catch (err) {
+      setError(errorMessage(err, 'No fue posible cargar el tablero de inscripciones.'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -55,6 +64,8 @@ export default function Memberships() {
         <span className="flex items-center gap-1"><span className="h-3 w-3 rounded-full bg-blue-400" /> Vigente</span>
         <span className="flex items-center gap-1"><span className="h-3 w-3 rounded-full bg-red-400" /> Vencida</span>
       </div>
+
+      {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {loading ? (
         <p className="text-sm text-slate-500">Cargando…</p>

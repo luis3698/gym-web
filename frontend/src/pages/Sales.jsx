@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import { useAuth } from '../AuthContext';
 import CheckoutModal from '../components/CheckoutModal';
 import ProductAdminModal from '../components/ProductAdminModal';
@@ -14,10 +14,29 @@ export default function Sales() {
   const [showCheckout, setShowCheckout] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const load = async () => {
-    const { data } = await api.get('/products');
-    setProducts(data.products);
+    setError('');
+    try {
+      const { data } = await api.get('/products');
+      setProducts(data.products);
+      // El carrito guarda el stock del momento en que se agregó cada producto. Tras
+      // recargar el catálogo (p. ej. después de una venta) hay que sincronizarlo, o los
+      // topes de cantidad quedarían calculados sobre un stock que ya no existe.
+      setCart((list) =>
+        list
+          .map((item) => {
+            const fresh = data.products.find((p) => p.id === item.id);
+            if (!fresh) return null;
+            return { ...item, price: fresh.price, stock: fresh.stock, quantity: Math.min(item.quantity, fresh.stock) };
+          })
+          .filter((item) => item && item.quantity > 0)
+      );
+    } catch (err) {
+      setError(errorMessage(err, 'No fue posible cargar el catálogo de productos.'));
+    }
   };
 
   useEffect(() => {
@@ -28,7 +47,12 @@ export default function Sales() {
     setCart((list) => {
       const existing = list.find((i) => i.id === product.id);
       const currentQty = existing ? existing.quantity : 0;
-      if (currentQty + 1 > product.stock) return list;
+      // Antes esto no hacía nada en silencio y parecía que el botón estaba roto.
+      if (currentQty + 1 > product.stock) {
+        setNotice(`Solo quedan ${product.stock} unidad(es) de "${product.name}" en stock.`);
+        return list;
+      }
+      setNotice('');
       if (existing) {
         return list.map((i) => (i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i));
       }
@@ -37,6 +61,7 @@ export default function Sales() {
   };
 
   const changeQty = (id, delta) => {
+    setNotice('');
     setCart((list) =>
       list
         .map((i) => (i.id === id ? { ...i, quantity: Math.min(i.stock, Math.max(1, i.quantity + delta)) } : i))
@@ -59,6 +84,9 @@ export default function Sales() {
           )}
         </div>
       </div>
+
+      {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {notice && <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">{notice}</p>}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-2">
@@ -129,7 +157,17 @@ export default function Sales() {
         />
       )}
       {showAdmin && (
-        <ProductAdminModal products={products} onClose={() => setShowAdmin(false)} onChanged={setProducts} />
+        <ProductAdminModal
+          products={products}
+          // Al cerrar se recarga el catálogo para resincronizar el carrito: los precios y
+          // topes de stock que guarda cada línea quedaban con los valores previos a la
+          // edición, y se habría cobrado el precio antiguo.
+          onClose={() => {
+            setShowAdmin(false);
+            load();
+          }}
+          onChanged={setProducts}
+        />
       )}
       {showHistory && <SalesHistoryModal onClose={() => setShowHistory(false)} />}
     </div>

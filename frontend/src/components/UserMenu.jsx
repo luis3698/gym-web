@@ -67,7 +67,13 @@ export default function UserMenu() {
       )}
 
       {modal === 'profile' && (
-        <EditProfileModal user={user} onClose={() => setModal(null)} onSaved={setUser} />
+        <EditProfileModal
+          user={user}
+          onClose={() => setModal(null)}
+          // La respuesta del servidor no trae `kind` (lo añade /auth/me al montar la
+          // sesión). Reemplazar el usuario entero por ella lo borraba de la sesión.
+          onSaved={(updated) => setUser((u) => ({ ...u, ...updated, kind: u.kind }))}
+        />
       )}
       {modal === 'password' && <ChangePasswordModal onClose={() => setModal(null)} />}
       {modal === 'createUser' && <CreateUserModal onClose={() => setModal(null)} onCreated={() => {}} />}

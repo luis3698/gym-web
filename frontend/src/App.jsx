@@ -1,18 +1,23 @@
+import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Clients from './pages/Clients';
-import Memberships from './pages/Memberships';
-import Sales from './pages/Sales';
-import AuditLogs from './pages/AuditLogs';
-import FaceIdMonitor from './pages/FaceIdMonitor';
-import BlogAdmin from './pages/BlogAdmin';
-import ScheduleAdmin from './pages/ScheduleAdmin';
-import ClientBlog from './pages/ClientBlog';
-import ClientSchedule from './pages/ClientSchedule';
-import ClientHome from './pages/ClientHome';
+
+// Cada módulo se carga cuando se entra en su ruta. Así el arranque no arrastra las
+// gráficas (recharts), el generador de PDF (jsPDF) ni el motor de reconocimiento
+// facial: un cliente que solo mira su panel no descarga nada de eso.
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Clients = lazy(() => import('./pages/Clients'));
+const Memberships = lazy(() => import('./pages/Memberships'));
+const Sales = lazy(() => import('./pages/Sales'));
+const AuditLogs = lazy(() => import('./pages/AuditLogs'));
+const FaceIdMonitor = lazy(() => import('./pages/FaceIdMonitor'));
+const BlogAdmin = lazy(() => import('./pages/BlogAdmin'));
+const ScheduleAdmin = lazy(() => import('./pages/ScheduleAdmin'));
+const ClientBlog = lazy(() => import('./pages/ClientBlog'));
+const ClientSchedule = lazy(() => import('./pages/ClientSchedule'));
+const ClientHome = lazy(() => import('./pages/ClientHome'));
 
 const STAFF_ROLES = ['ADMIN', 'CAJA', 'ENTRENADOR'];
 
@@ -48,7 +53,8 @@ function Home() {
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={<FullScreenLoader />}>
+      <Routes>
       <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
       <Route
         path="/faceid-monitor"
@@ -131,7 +137,8 @@ export default function App() {
           }
         />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import NewClientModal from '../components/NewClientModal';
 import ClientDetailModal from '../components/ClientDetailModal';
 import { SEX_OPTIONS } from '../constants';
@@ -12,6 +12,7 @@ export default function Clients() {
   const [filters, setFilters] = useState({ sex: '', minAge: '', maxAge: '' });
   const [showNew, setShowNew] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [error, setError] = useState('');
 
   // Se guarda en un ref (no en estado) para poder cancelar la petición anterior:
   // sin esto, si la respuesta sin filtro llega después de la filtrada, la pisa
@@ -24,6 +25,7 @@ export default function Clients() {
     abortRef.current = controller;
 
     setLoading(true);
+    setError('');
     const params = { document };
     if (filters.sex) params.sex = filters.sex;
     if (filters.minAge) params.minAge = filters.minAge;
@@ -33,7 +35,10 @@ export default function Clients() {
       setClients(data.clients);
       setLoading(false);
     } catch (err) {
+      // Una petición cancelada es la búsqueda anterior siendo reemplazada: no es un
+      // error y la siguiente sigue en curso, así que ni se avisa ni se apaga el "Cargando…".
       if (err.code === 'ERR_CANCELED') return;
+      setError(errorMessage(err, 'No fue posible cargar los registros.'));
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,6 +99,8 @@ export default function Clients() {
           </div>
         )}
       </div>
+
+      {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       {loading ? (
         <p className="text-sm text-slate-500">Cargando…</p>

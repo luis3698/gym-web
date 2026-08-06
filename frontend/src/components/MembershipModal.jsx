@@ -28,9 +28,17 @@ function addDaysIso(iso, days) {
   return d;
 }
 
+// Debe calcular exactamente lo mismo que addMonths en backend/src/utils.js, o la
+// vigencia mostrada al liquidar ("Vence: …") no coincidiría con la guardada. setMonth
+// desborda cuando el día no existe en el mes destino (31 de enero + 1 mes -> 3 de
+// marzo), así que se recorta al último día de ese mes.
 function addMonthsIso(iso, months) {
   const d = parseIsoLocal(iso);
+  const day = d.getDate();
+  d.setDate(1);
   d.setMonth(d.getMonth() + months);
+  const lastDayOfTargetMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(day, lastDayOfTargetMonth));
   return d;
 }
 
@@ -49,20 +57,35 @@ export default function MembershipModal({ client, onClose, onPaid }) {
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState(null);
 
-  const [activeMembership, setActiveMembership] = useState(
-    client.membershipStatus === 'active' ? client.currentMembership : null
-  );
+  // También las inscripciones VENCIDAS deben poder cancelarse. Mientras exista el
+  // registro de Membership, la integridad referencial impide eliminar al cliente desde
+  // "Registro de usuarios"; si solo se ofrecía cancelar la vigente, un cliente cuya
+  // inscripción ya había vencido quedaba imposible de borrar desde la interfaz.
+  const [existingMembership, setExistingMembership] = useState(client.currentMembership || null);
+  const isExpiredMembership = client.membershipStatus === 'expired';
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
 
+  const [tariffsError, setTariffsError] = useState('');
+
   useEffect(() => {
-    api.get('/tariffs').then(({ data }) => setTariffs(data));
+    let cancelled = false;
+    api
+      .get('/tariffs')
+      .then(({ data }) => !cancelled && setTariffs(data))
+      .catch((err) => !cancelled && setTariffsError(errorMessage(err, 'No fue posible cargar las tarifas.')));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     if (client.currentMembership && client.membershipStatus === 'active') {
-      setStartDate(new Date(client.currentMembership.endDate).toISOString().slice(0, 10));
+      // La renovación arranca donde termina la inscripción vigente. Se convierte con
+      // dateToIso (fecha local) y no con toISOString(), que pasa por UTC y adelantaba o
+      // atrasaba un día la fecha según el huso horario del equipo.
+      setStartDate(dateToIso(new Date(client.currentMembership.endDate)));
     }
   }, [client]);
 
@@ -70,8 +93,8 @@ export default function MembershipModal({ client, onClose, onPaid }) {
     setCancelling(true);
     setCancelError('');
     try {
-      await api.delete(`/memberships/${activeMembership.id}`);
-      setActiveMembership(null);
+      await api.delete(`/memberships/${existingMembership.id}`);
+      setExistingMembership(null);
       setConfirmingCancel(false);
       setStartDate(todayIso());
       onPaid();
@@ -130,7 +153,23 @@ export default function MembershipModal({ client, onClose, onPaid }) {
   };
 
   if (receipt) {
-    const selectedServiceObjs = tariffs?.services.filter((s) => selectedServices.includes(s.id)) || [];
+    // El recibo refleja lo que el servidor cobró y guardó, no el cálculo previo de la
+    // pantalla: si una tarifa cambió entre abrir el modal y pagar, el comprobante y el
+    // registro deben coincidir. Se cae a los valores locales solo si la respuesta no
+    // trajera el desglose.
+    const receiptServices = receipt.services?.map((ms) => ({
+      id: ms.id,
+      name: ms.service?.name ?? '',
+      price: ms.price,
+    }));
+    const selectedServiceObjs =
+      receiptServices ?? tariffs?.services.filter((s) => selectedServices.includes(s.id)) ?? [];
+    const receiptBasePrice = receipt.basePrice ?? basePrice;
+    const receiptTotal = receipt.total ?? total;
+    const receiptMonths = receipt.months ?? months;
+    const receiptDuration = receipt.durationType ?? duration;
+    const receiptPaymentMethod = receipt.paymentMethod ?? paymentMethod;
+
     const downloadPdf = () => {
       downloadReceiptPdf({
         fileName: `${receiptNumber(receipt.id)}.pdf`,
@@ -142,12 +181,17 @@ export default function MembershipModal({ client, onClose, onPaid }) {
           `Vigencia: ${fmt(receipt.startDate)} — ${fmt(receipt.endDate)}`,
         ],
         items: [
-          { label: `Inscripción (${DURATIONS[duration]}${duration === 'MONTH' ? ` x ${months}` : ''})`, qty: '1', unitPrice: currency(basePrice), amount: currency(basePrice) },
+          {
+            label: `Inscripción (${DURATIONS[receiptDuration]}${receiptDuration === 'MONTH' ? ` x ${receiptMonths}` : ''})`,
+            qty: '1',
+            unitPrice: currency(receiptBasePrice),
+            amount: currency(receiptBasePrice),
+          },
           ...selectedServiceObjs.map((s) => ({ label: s.name, qty: '1', unitPrice: currency(s.price), amount: currency(s.price) })),
         ],
-        totals: [{ label: 'Total pagado', amount: currency(total), bold: true }],
+        totals: [{ label: 'Total pagado', amount: currency(receiptTotal), bold: true }],
         footerLines: [
-          `Método de pago: ${PAYMENT_METHODS[paymentMethod]}`,
+          `Método de pago: ${PAYMENT_METHODS[receiptPaymentMethod]}`,
           `Atendido por: ${receipt.soldBy?.firstName} ${receipt.soldBy?.lastName}`,
         ],
       });
@@ -161,16 +205,16 @@ export default function MembershipModal({ client, onClose, onPaid }) {
             <p className="mb-2 text-center font-bold text-slate-800">GymManager Pro — Recibo de inscripción</p>
             <p className="text-xs text-slate-400">N.º de recibo: {receiptNumber(receipt.id)}</p>
             <p className="font-semibold text-slate-800">{client.firstName} {client.lastName} — {client.documentId}</p>
-            <p className="text-slate-500">Duración: {DURATIONS[duration]}{duration === 'MONTH' ? ` x ${months}` : ''}</p>
+            <p className="text-slate-500">Duración: {DURATIONS[receiptDuration]}{receiptDuration === 'MONTH' ? ` x ${receiptMonths}` : ''}</p>
             <p className="text-slate-500">Vigencia: {fmt(receipt.startDate)} — {fmt(receipt.endDate)}</p>
             <div className="my-2 border-t" />
-            <div className="flex justify-between"><span>Inscripción</span><span>{currency(basePrice)}</span></div>
+            <div className="flex justify-between"><span>Inscripción</span><span>{currency(receiptBasePrice)}</span></div>
             {selectedServiceObjs.map((s) => (
               <div key={s.id} className="flex justify-between text-slate-500"><span>{s.name}</span><span>{currency(s.price)}</span></div>
             ))}
             <div className="my-2 border-t" />
-            <div className="flex justify-between font-bold"><span>Total</span><span>{currency(total)}</span></div>
-            <p className="mt-2 text-xs text-slate-400">Método de pago: {PAYMENT_METHODS[paymentMethod]}</p>
+            <div className="flex justify-between font-bold"><span>Total</span><span>{currency(receiptTotal)}</span></div>
+            <p className="mt-2 text-xs text-slate-400">Método de pago: {PAYMENT_METHODS[receiptPaymentMethod]}</p>
             <p className="text-xs text-slate-400">Atendido por: {receipt.soldBy?.firstName} {receipt.soldBy?.lastName}</p>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -185,18 +229,24 @@ export default function MembershipModal({ client, onClose, onPaid }) {
 
   return (
     <Modal title={`Inscripción — ${client.firstName} ${client.lastName}`} onClose={onClose} width="max-w-2xl">
-      {activeMembership && (
-        <div className="mb-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm">
-          <p className="font-semibold text-blue-800">Inscripción vigente</p>
-          <p className="text-blue-700">
-            {DURATIONS[activeMembership.durationType]}
-            {activeMembership.durationType === 'MONTH' && activeMembership.months > 1 ? ` x ${activeMembership.months}` : ''}
-            {' — vence '}
-            {fmt(activeMembership.endDate)}
+      {existingMembership && (
+        <div
+          className={`mb-5 rounded-lg border p-4 text-sm ${
+            isExpiredMembership ? 'border-red-200 bg-red-50' : 'border-blue-200 bg-blue-50'
+          }`}
+        >
+          <p className={`font-semibold ${isExpiredMembership ? 'text-red-800' : 'text-blue-800'}`}>
+            {isExpiredMembership ? 'Inscripción vencida' : 'Inscripción vigente'}
           </p>
-          <p className="mt-1 text-xs text-blue-600">
-            Si necesita eliminar el registro de este usuario, primero debe cancelar la inscripción vigente: mientras
-            exista, el sistema no permite borrar el registro.
+          <p className={isExpiredMembership ? 'text-red-700' : 'text-blue-700'}>
+            {DURATIONS[existingMembership.durationType]}
+            {existingMembership.durationType === 'MONTH' && existingMembership.months > 1 ? ` x ${existingMembership.months}` : ''}
+            {isExpiredMembership ? ' — venció ' : ' — vence '}
+            {fmt(existingMembership.endDate)}
+          </p>
+          <p className={`mt-1 text-xs ${isExpiredMembership ? 'text-red-600' : 'text-blue-600'}`}>
+            Si necesita eliminar el registro de este usuario, primero debe cancelar esta inscripción: mientras exista,
+            el sistema no permite borrar el registro.
           </p>
 
           {!confirmingCancel ? (
@@ -235,7 +285,9 @@ export default function MembershipModal({ client, onClose, onPaid }) {
         </div>
       )}
 
-      {!tariffs ? (
+      {tariffsError ? (
+        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{tariffsError}</p>
+      ) : !tariffs ? (
         <p className="text-sm text-slate-500">Cargando tarifas…</p>
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">

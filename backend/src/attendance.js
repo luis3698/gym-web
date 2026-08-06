@@ -1,4 +1,5 @@
 const prisma = require('./db');
+const { addMonths } = require('./utils');
 
 function midnight(date) {
   const d = new Date(date);
@@ -9,6 +10,13 @@ function midnight(date) {
 // deja de asistir durante MÁS de dos días consecutivos (es decir, saltarse 1 o 2 días
 // no la rompe; el tercer día sin asistir sí). `dates` son fechas de asistencia
 // (medianoche local), no necesariamente ordenadas ni únicas.
+//
+// La regla se traduce a una única constante: entre dos asistencias puede haber como
+// máximo 3 días de diferencia (= 2 días saltados). El mismo número decide si la racha
+// sigue viva hoy; usar dos umbrales distintos hacía que una racha se mostrara rota
+// cuando aún debía contar (ver `alive` más abajo).
+const MAX_GAP_DAYS = 3;
+
 function computeStreak(dates, today = new Date()) {
   const uniqueSorted = [...new Set(dates.map((d) => midnight(d).getTime()))]
     .sort((a, b) => a - b)
@@ -22,14 +30,14 @@ function computeStreak(dates, today = new Date()) {
   let longest = 1;
   for (let i = 1; i < uniqueSorted.length; i++) {
     const gapDays = Math.round((uniqueSorted[i] - uniqueSorted[i - 1]) / 86400000);
-    current = gapDays <= 3 ? current + 1 : 1;
+    current = gapDays <= MAX_GAP_DAYS ? current + 1 : 1;
     longest = Math.max(longest, current);
   }
 
   const lastDate = uniqueSorted[uniqueSorted.length - 1];
   const todayMidnight = midnight(today);
   const daysSinceLast = Math.round((todayMidnight - lastDate) / 86400000);
-  const alive = daysSinceLast <= 2;
+  const alive = daysSinceLast <= MAX_GAP_DAYS;
 
   return { current: alive ? current : 0, longest, lastDate, daysSinceLast, alive };
 }
@@ -47,8 +55,7 @@ async function recordAttendanceIfNeeded(clientId) {
 }
 
 async function getAttendanceSummary(clientId, monthsBack = 6) {
-  const since = new Date();
-  since.setMonth(since.getMonth() - monthsBack);
+  const since = addMonths(new Date(), -monthsBack);
   const records = await prisma.attendance.findMany({
     where: { clientId, date: { gte: midnight(since) } },
     orderBy: { date: 'asc' },

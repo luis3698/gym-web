@@ -4,10 +4,12 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const {
   audit,
   parseLocalDate,
+  addMonths,
   sanitizeClient,
   membershipStatus: computeMembershipStatus,
   VALID_DURATIONS,
   VALID_PAYMENT_METHODS,
+  MAX_MEMBERSHIP_MONTHS,
 } = require('../utils');
 
 const router = express.Router();
@@ -20,19 +22,12 @@ function addDays(date, days) {
   return d;
 }
 
-function addMonths(date, months) {
-  const d = new Date(date);
-  d.setMonth(d.getMonth() + months);
-  return d;
-}
-
-function computeEndDate(startDate, durationType, months) {
-  const start = parseLocalDate(startDate);
+function computeEndDate(start, durationType, months) {
   if (durationType === 'DAY_1') return addDays(start, 1);
   if (durationType === 'DAY_7') return addDays(start, 7);
   if (durationType === 'DAY_15') return addDays(start, 15);
   if (durationType === 'MONTH') return addMonths(start, Math.max(1, Number(months) || 1));
-  throw new Error('Duración inválida');
+  throw Object.assign(new Error('Duración inválida'), { status: 400 });
 }
 
 // RF-004: tablero de clientes con estado de inscripción (gris/azul/rojo)
@@ -81,15 +76,31 @@ router.post('/', async (req, res) => {
   if (!VALID_DURATIONS.includes(durationType)) {
     return res.status(400).json({ error: 'Tipo de inscripción inválido.' });
   }
-  if (durationType === 'MONTH' && (!months || Number(months) < 1)) {
-    return res.status(400).json({ error: 'Debe indicar el número de meses.' });
+  if (durationType === 'MONTH') {
+    const n = Number(months);
+    if (!Number.isInteger(n) || n < 1) {
+      return res.status(400).json({ error: 'Debe indicar el número de meses (entero mayor o igual a 1).' });
+    }
+    if (n > MAX_MEMBERSHIP_MONTHS) {
+      return res.status(400).json({ error: `El número de meses no puede superar ${MAX_MEMBERSHIP_MONTHS}.` });
+    }
   }
   const method = paymentMethod || 'EFECTIVO';
   if (!VALID_PAYMENT_METHODS.includes(method)) {
     return res.status(400).json({ error: 'Método de pago inválido.' });
   }
+  // parseLocalDate devuelve null si la cadena no es una fecha real; sin esta guarda,
+  // un "Invalid Date" llegaría hasta Prisma y produciría un 500 sin explicación.
+  const start = parseLocalDate(startDate);
+  if (!start) {
+    return res.status(400).json({ error: 'La fecha de inicio no es válida (formato esperado: AAAA-MM-DD).' });
+  }
 
-  const client = await prisma.client.findUnique({ where: { id: Number(clientId) } });
+  const clientIdNum = Number(clientId);
+  if (!Number.isInteger(clientIdNum) || clientIdNum <= 0) {
+    return res.status(400).json({ error: 'Cliente inválido.' });
+  }
+  const client = await prisma.client.findUnique({ where: { id: clientIdNum } });
   if (!client) return res.status(404).json({ error: 'Cliente no encontrado. Créelo primero en Registro de usuarios.' });
 
   const tariff = await prisma.inscriptionTariff.findUnique({ where: { duration: durationType } });
@@ -102,11 +113,13 @@ router.post('/', async (req, res) => {
     basePrice += extraPrice * (Number(months) - 1);
   }
 
-  const ids = Array.isArray(serviceIds) ? serviceIds.map(Number) : [];
+  const ids = Array.isArray(serviceIds)
+    ? [...new Set(serviceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    : [];
   const services = ids.length ? await prisma.service.findMany({ where: { id: { in: ids }, active: true } }) : [];
   const servicesTotal = services.reduce((sum, s) => sum + s.price, 0);
 
-  const endDate = computeEndDate(startDate, durationType, months);
+  const endDate = computeEndDate(start, durationType, months);
   const total = basePrice + servicesTotal;
 
   const membership = await prisma.membership.create({
@@ -115,7 +128,7 @@ router.post('/', async (req, res) => {
       soldById: req.user.id,
       durationType,
       months: durationType === 'MONTH' ? Number(months) : null,
-      startDate: parseLocalDate(startDate),
+      startDate: start,
       endDate,
       basePrice,
       servicesTotal,

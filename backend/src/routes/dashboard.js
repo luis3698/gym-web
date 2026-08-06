@@ -31,9 +31,22 @@ router.get('/', async (req, res) => {
   const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
 
-  const [activeUsersCount, expiringSoonCount, todaySales, todayMemberships, clientsLast12mo, membershipsLast12mo, salesLast12mo] =
+  const [
+    activeClients,
+    activeMembershipsCount,
+    expiringSoonCount,
+    todaySales,
+    todayMemberships,
+    clientsLast12mo,
+    membershipsLast12mo,
+    salesLast12mo,
+  ] =
     await Promise.all([
+      // "Usuarios activos" = clientes distintos con al menos una inscripción vigente;
+      // "Inscripciones vigentes" = número de inscripciones. Antes ambos KPI mostraban
+      // el mismo valor porque los dos salían del groupBy por clientId.
       prisma.membership.groupBy({ by: ['clientId'], where: { endDate: { gte: now } } }),
+      prisma.membership.count({ where: { endDate: { gte: now } } }),
       prisma.membership.count({ where: { endDate: { gte: now, lte: in7Days } } }),
       prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: startOfDay, lt: endOfDay } } }),
       prisma.membership.aggregate({ _sum: { total: true }, where: { createdAt: { gte: startOfDay, lt: endOfDay } } }),
@@ -63,8 +76,8 @@ router.get('/', async (req, res) => {
 
   res.json({
     kpis: {
-      activeUsers: activeUsersCount.length,
-      activeMemberships: activeUsersCount.length,
+      activeUsers: activeClients.length,
+      activeMemberships: activeMembershipsCount,
       expiringSoon: expiringSoonCount,
       todaySales: (todaySales._sum.total || 0) + (todayMemberships._sum.total || 0),
     },

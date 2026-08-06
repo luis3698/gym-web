@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { errorMessage } from '../api';
 import ImageUploader from '../components/ImageUploader';
+import ConfirmModal from '../components/ConfirmModal';
 
 const emptyForm = { id: null, title: '', description: '', image: null, publishDate: '', published: true };
 
@@ -18,12 +19,18 @@ export default function BlogAdmin() {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
 
   const load = async () => {
     setLoading(true);
-    const { data } = await api.get('/blog');
-    setPosts(data.posts);
-    setLoading(false);
+    try {
+      const { data } = await api.get('/blog');
+      setPosts(data.posts);
+    } catch (err) {
+      setError(errorMessage(err, 'No fue posible cargar las publicaciones.'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -70,13 +77,9 @@ export default function BlogAdmin() {
   };
 
   const remove = async (id) => {
-    try {
-      await api.delete(`/blog/${id}`);
-      setPosts((list) => list.filter((p) => p.id !== id));
-      if (form.id === id) resetForm();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await api.delete(`/blog/${id}`);
+    setPosts((list) => list.filter((p) => p.id !== id));
+    if (form.id === id) resetForm();
   };
 
   return (
@@ -130,7 +133,7 @@ export default function BlogAdmin() {
               <p className="line-clamp-3 text-sm text-slate-600">{p.description}</p>
               <div className="mt-auto flex gap-2 pt-2">
                 <button onClick={() => editPost(p)} className="btn-secondary flex-1 text-xs">Editar</button>
-                <button onClick={() => remove(p.id)} className="flex-1 rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
+                <button onClick={() => setPendingDelete(p)} className="flex-1 rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
                   Eliminar
                 </button>
               </div>
@@ -138,6 +141,15 @@ export default function BlogAdmin() {
           ))}
           {posts.length === 0 && <p className="text-sm text-slate-500">No hay publicaciones todavía.</p>}
         </div>
+      )}
+
+      {pendingDelete && (
+        <ConfirmModal
+          title="Eliminar publicación"
+          message={`Se eliminará permanentemente la publicación "${pendingDelete.title}". Esta acción no se puede deshacer.`}
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => remove(pendingDelete.id)}
+        />
       )}
     </div>
   );

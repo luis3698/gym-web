@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import api from '../api';
+import api, { errorMessage } from '../api';
 import ContributionGraph from '../components/ContributionGraph';
 
 const currency = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
@@ -13,11 +13,22 @@ const membershipLabel = {
 
 export default function ClientHome() {
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/client-home/me').then(({ data }) => setData(data));
+    let cancelled = false;
+    api
+      .get('/client-home/me')
+      .then(({ data }) => !cancelled && setData(data))
+      .catch((err) => !cancelled && setError(errorMessage(err, 'No fue posible cargar tu panel.')));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  if (error) {
+    return <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>;
+  }
   if (!data) return <p className="text-sm text-slate-500">Cargando…</p>;
 
   const { profile, membership, purchasesCount, attendance } = data;

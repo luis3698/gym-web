@@ -2,7 +2,15 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const prisma = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { sanitizeUser, audit, isValidEmail, isStrongPassword, VALID_ROLES } = require('../utils');
+const {
+  sanitizeUser,
+  audit,
+  isValidEmail,
+  isStrongPassword,
+  optionalString,
+  optionalInt,
+  VALID_ROLES,
+} = require('../utils');
 
 const router = express.Router();
 
@@ -16,27 +24,57 @@ function requireStaffSession(req, res, next) {
   next();
 }
 
+// Mismo criterio que en routes/clients.js: face-api.js siempre entrega 128 números.
+const FACE_DESCRIPTOR_LENGTH = 128;
+
+function isValidFaceDescriptor(descriptor) {
+  return (
+    Array.isArray(descriptor) &&
+    descriptor.length === FACE_DESCRIPTOR_LENGTH &&
+    descriptor.every((n) => typeof n === 'number' && Number.isFinite(n))
+  );
+}
+
 router.use(requireAuth, requireStaffSession);
 
 // RF-002.1: editar datos de perfil propio
 router.put('/me', async (req, res) => {
   const { firstName, lastName, documentId, sex, age, phone, email, bloodType, photo } = req.body || {};
 
-  if (!firstName || !lastName || !documentId || !email) {
+  const name = optionalString(firstName);
+  const surname = optionalString(lastName);
+  const doc = optionalString(documentId);
+  const mail = optionalString(email);
+
+  if (!name || !surname || !doc || !mail) {
     return res.status(400).json({ error: 'Nombre, apellido, documento y correo son obligatorios.' });
   }
-  if (!isValidEmail(email)) {
+  if (!isValidEmail(mail)) {
     return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido.' });
   }
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
+  }
 
-  const dupEmail = await prisma.user.findFirst({ where: { email, NOT: { id: req.user.id } } });
+  const dupEmail = await prisma.user.findFirst({ where: { email: mail, NOT: { id: req.user.id } } });
   if (dupEmail) return res.status(409).json({ error: 'El correo ya está en uso por otro usuario.' });
-  const dupDoc = await prisma.user.findFirst({ where: { documentId, NOT: { id: req.user.id } } });
+  const dupDoc = await prisma.user.findFirst({ where: { documentId: doc, NOT: { id: req.user.id } } });
   if (dupDoc) return res.status(409).json({ error: 'El documento ya está en uso por otro usuario.' });
 
   const updated = await prisma.user.update({
     where: { id: req.user.id },
-    data: { firstName, lastName, documentId, sex, age: age ? Number(age) : null, phone, email, bloodType, photo },
+    data: {
+      firstName: name,
+      lastName: surname,
+      documentId: doc,
+      sex: optionalString(sex),
+      age: parsedAge,
+      phone: optionalString(phone),
+      email: mail,
+      bloodType: optionalString(bloodType),
+      photo: photo || null,
+    },
   });
   await audit(req.user.id, 'PROFILE_UPDATED', null, true);
   res.json({ user: sanitizeUser(updated) });
@@ -89,13 +127,19 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
     faceDescriptor,
   } = req.body || {};
 
-  if (!username || !password || !role || !firstName || !lastName || !documentId || !email) {
+  const login = optionalString(username);
+  const name = optionalString(firstName);
+  const surname = optionalString(lastName);
+  const doc = optionalString(documentId);
+  const mail = optionalString(email);
+
+  if (!login || !password || !role || !name || !surname || !doc || !mail) {
     return res.status(400).json({ error: 'Nombre, apellido, documento, rol, usuario y contraseña son obligatorios.' });
   }
   if (!VALID_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Rol inválido.' });
   }
-  if (!isValidEmail(email)) {
+  if (!isValidEmail(mail)) {
     return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido.' });
   }
   if (!isStrongPassword(password)) {
@@ -103,34 +147,43 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
       error: 'La contraseña debe tener mínimo 8 caracteres, una mayúscula, una minúscula, un número y un carácter especial.',
     });
   }
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
+  }
+  // FaceID es opcional para el personal, pero si se envía debe tener la forma correcta.
+  if (faceDescriptor !== undefined && faceDescriptor !== null && !isValidFaceDescriptor(faceDescriptor)) {
+    return res.status(400).json({ error: 'No se recibió un descriptor facial válido.' });
+  }
 
-  const dupUsername = await prisma.user.findUnique({ where: { username } });
+  const dupUsername = await prisma.user.findUnique({ where: { username: login } });
   if (dupUsername) return res.status(409).json({ error: 'El nombre de usuario ya existe.' });
-  const dupEmail = await prisma.user.findUnique({ where: { email } });
+  const dupEmail = await prisma.user.findUnique({ where: { email: mail } });
   if (dupEmail) return res.status(409).json({ error: 'El correo ya está en uso.' });
-  const dupDoc = await prisma.user.findUnique({ where: { documentId } });
+  const dupDoc = await prisma.user.findUnique({ where: { documentId: doc } });
   if (dupDoc) return res.status(409).json({ error: 'El documento ya está en uso.' });
 
+  const hasFace = isValidFaceDescriptor(faceDescriptor);
   const hash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
     data: {
-      username,
+      username: login,
       password: hash,
       role,
-      firstName,
-      lastName,
-      documentId,
-      sex,
-      age: age ? Number(age) : null,
-      phone,
-      email,
-      bloodType,
-      photo,
-      faceDescriptor: faceDescriptor ? JSON.stringify(faceDescriptor) : null,
-      faceEnrolledAt: faceDescriptor ? new Date() : null,
+      firstName: name,
+      lastName: surname,
+      documentId: doc,
+      sex: optionalString(sex),
+      age: parsedAge,
+      phone: optionalString(phone),
+      email: mail,
+      bloodType: optionalString(bloodType),
+      photo: photo || null,
+      faceDescriptor: hasFace ? JSON.stringify(faceDescriptor) : null,
+      faceEnrolledAt: hasFace ? new Date() : null,
     },
   });
-  await audit(req.user.id, 'USER_CREATED', `usuario creado: ${username}`, true);
+  await audit(req.user.id, 'USER_CREATED', `usuario creado: ${login}`, true);
   res.status(201).json({ user: sanitizeUser(user) });
 });
 
@@ -153,34 +206,51 @@ router.put('/:id', requireRole('ADMIN'), async (req, res) => {
   if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
   const { role, firstName, lastName, documentId, sex, age, phone, email, bloodType, photo } = req.body || {};
-  if (!firstName || !lastName || !documentId || !email) {
+
+  const name = optionalString(firstName);
+  const surname = optionalString(lastName);
+  const doc = optionalString(documentId);
+  const mail = optionalString(email);
+
+  if (!name || !surname || !doc || !mail) {
     return res.status(400).json({ error: 'Nombre, apellido, documento y correo son obligatorios.' });
   }
-  if (!isValidEmail(email)) {
+  if (!isValidEmail(mail)) {
     return res.status(400).json({ error: 'El correo electrónico no tiene un formato válido.' });
   }
   if (role && !VALID_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Rol inválido.' });
   }
+  const parsedAge = optionalInt(age, { min: 0, max: 120 });
+  if (parsedAge === undefined) {
+    return res.status(400).json({ error: 'La edad debe ser un número entero entre 0 y 120.' });
+  }
+  // El sistema quedaría sin administradores si el último ADMIN se degrada a otro rol.
+  if (role && role !== 'ADMIN' && target.role === 'ADMIN') {
+    const admins = await prisma.user.count({ where: { role: 'ADMIN' } });
+    if (admins <= 1) {
+      return res.status(400).json({ error: 'No puede cambiar el rol del último administrador del sistema.' });
+    }
+  }
 
-  const dupEmail = await prisma.user.findFirst({ where: { email, NOT: { id } } });
+  const dupEmail = await prisma.user.findFirst({ where: { email: mail, NOT: { id } } });
   if (dupEmail) return res.status(409).json({ error: 'El correo ya está en uso por otro usuario.' });
-  const dupDoc = await prisma.user.findFirst({ where: { documentId, NOT: { id } } });
+  const dupDoc = await prisma.user.findFirst({ where: { documentId: doc, NOT: { id } } });
   if (dupDoc) return res.status(409).json({ error: 'El documento ya está en uso por otro usuario.' });
 
   const updated = await prisma.user.update({
     where: { id },
     data: {
       role: role || target.role,
-      firstName,
-      lastName,
-      documentId,
-      sex,
-      age: age ? Number(age) : null,
-      phone,
-      email,
-      bloodType,
-      photo,
+      firstName: name,
+      lastName: surname,
+      documentId: doc,
+      sex: optionalString(sex),
+      age: parsedAge,
+      phone: optionalString(phone),
+      email: mail,
+      bloodType: optionalString(bloodType),
+      photo: photo || null,
     },
   });
   await audit(req.user.id, 'USER_UPDATED', `usuario editado: ${updated.username}`, true);
@@ -206,6 +276,15 @@ router.delete('/:id', requireRole('ADMIN'), async (req, res) => {
 
   const target = await prisma.user.findUnique({ where: { id } });
   if (!target) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
+  // Sin administradores no se podrían volver a crear usuarios, editar tarifas ni
+  // consultar la auditoría: el sistema quedaría bloqueado sin forma de recuperarse.
+  if (target.role === 'ADMIN') {
+    const admins = await prisma.user.count({ where: { role: 'ADMIN' } });
+    if (admins <= 1) {
+      return res.status(400).json({ error: 'No puede eliminar al último administrador del sistema.' });
+    }
+  }
 
   await prisma.user.delete({ where: { id } });
   await audit(req.user.id, 'USER_DELETED', `usuario eliminado: ${target.username}`, true);

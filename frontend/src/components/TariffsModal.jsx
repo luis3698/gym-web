@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Modal from './Modal';
+import ConfirmModal from './ConfirmModal';
 import api, { errorMessage } from '../api';
 import { DURATIONS } from '../constants';
 
@@ -12,6 +13,7 @@ export default function TariffsModal({ onClose }) {
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -71,12 +73,8 @@ export default function TariffsModal({ onClose }) {
 
   const removeService = async (id) => {
     setError('');
-    try {
-      await api.delete(`/tariffs/services/${id}`);
-      setServices((s) => s.filter((x) => x.id !== id));
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await api.delete(`/tariffs/services/${id}`);
+    setServices((s) => s.filter((x) => x.id !== id));
   };
 
   if (loading) {
@@ -140,7 +138,7 @@ export default function TariffsModal({ onClose }) {
                   onBlur={(e) => updateService(s.id, { price: e.target.value })}
                   className="input w-32"
                 />
-                <button onClick={() => removeService(s.id)} className="text-sm text-red-500 hover:underline">Eliminar</button>
+                <button type="button" onClick={() => setPendingDelete(s)} className="text-sm text-red-500 hover:underline">Eliminar</button>
               </div>
             ))}
           </div>
@@ -164,6 +162,16 @@ export default function TariffsModal({ onClose }) {
 
         {error && <p className="text-sm text-red-600">{error}</p>}
       </div>
+
+      {pendingDelete && (
+        <ConfirmModal
+          title="Eliminar servicio complementario"
+          message={`"${pendingDelete.name}" dejará de ofrecerse en nuevas inscripciones. Las inscripciones ya registradas con este servicio se conservan.`}
+          confirmLabel="Eliminar servicio"
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => removeService(pendingDelete.id)}
+        />
+      )}
     </Modal>
   );
 }

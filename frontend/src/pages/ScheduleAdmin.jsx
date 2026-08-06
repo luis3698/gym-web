@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { errorMessage } from '../api';
 import ImageUploader from '../components/ImageUploader';
+import ConfirmModal from '../components/ConfirmModal';
 import { DAYS_OF_WEEK, SCHEDULE_CATEGORIES } from '../constants';
 
 const emptyForm = {
@@ -21,12 +22,18 @@ export default function ScheduleAdmin() {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
 
   const load = async () => {
     setLoading(true);
-    const { data } = await api.get('/schedule');
-    setEvents(data.events);
-    setLoading(false);
+    try {
+      const { data } = await api.get('/schedule');
+      setEvents(data.events);
+    } catch (err) {
+      setError(errorMessage(err, 'No fue posible cargar el cronograma.'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -75,13 +82,9 @@ export default function ScheduleAdmin() {
   };
 
   const remove = async (id) => {
-    try {
-      await api.delete(`/schedule/${id}`);
-      setEvents((list) => list.filter((ev) => ev.id !== id));
-      if (form.id === id) resetForm();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await api.delete(`/schedule/${id}`);
+    setEvents((list) => list.filter((ev) => ev.id !== id));
+    if (form.id === id) resetForm();
   };
 
   return (
@@ -149,7 +152,7 @@ export default function ScheduleAdmin() {
                     {ev.description && <p className="text-xs text-slate-500">{ev.description}</p>}
                     <div className="mt-1 flex gap-2">
                       <button onClick={() => editEvent(ev)} className="text-xs text-indigo-600 hover:underline">Editar</button>
-                      <button onClick={() => remove(ev.id)} className="text-xs text-red-600 hover:underline">Eliminar</button>
+                      <button onClick={() => setPendingDelete(ev)} className="text-xs text-red-600 hover:underline">Eliminar</button>
                     </div>
                   </div>
                 ))}
@@ -160,6 +163,15 @@ export default function ScheduleAdmin() {
             </div>
           ))}
         </div>
+      )}
+
+      {pendingDelete && (
+        <ConfirmModal
+          title="Eliminar actividad"
+          message={`Se eliminará permanentemente la actividad "${pendingDelete.title}" (${DAYS_OF_WEEK[pendingDelete.dayOfWeek]} ${pendingDelete.startTime}). Esta acción no se puede deshacer.`}
+          onClose={() => setPendingDelete(null)}
+          onConfirm={() => remove(pendingDelete.id)}
+        />
       )}
     </div>
   );

@@ -25,19 +25,25 @@ export default function CheckoutModal({ cart, onClose, onSold }) {
 
   const lookupBuyer = async () => {
     setLookupMsg('');
-    if (!buyerDocument) return;
-    const { data } = await api.get('/sales/lookup-buyer', { params: { document: buyerDocument } });
-    if (data.client) {
-      setBuyerName(`${data.client.firstName} ${data.client.lastName}`);
-      setBuyerPhone(data.client.phone || '');
-      setLookupMsg('Cliente encontrado, datos autocompletados.');
-    } else {
-      setLookupMsg('No se encontró un cliente registrado con ese documento; diligencie los datos manualmente.');
+    if (!buyerDocument.trim()) return;
+    try {
+      const { data } = await api.get('/sales/lookup-buyer', { params: { document: buyerDocument.trim() } });
+      if (data.client) {
+        setBuyerName(`${data.client.firstName} ${data.client.lastName}`);
+        setBuyerPhone(data.client.phone || '');
+        setLookupMsg('Cliente encontrado, datos autocompletados.');
+      } else {
+        setLookupMsg('No se encontró un cliente registrado con ese documento; diligencie los datos manualmente.');
+      }
+    } catch (err) {
+      // Sin este catch, un fallo de red dejaba la promesa sin manejar y el usuario sin
+      // ninguna señal de que la búsqueda no llegó a ejecutarse.
+      setLookupMsg(errorMessage(err, 'No fue posible consultar el comprador.'));
     }
   };
 
   const confirm = async () => {
-    if (!buyerDocument || !buyerName) {
+    if (!buyerDocument.trim() || !buyerName.trim()) {
       setError('El número de identidad y nombre del comprador son obligatorios.');
       return;
     }
@@ -46,9 +52,9 @@ export default function CheckoutModal({ cart, onClose, onSold }) {
     try {
       const { data } = await api.post('/sales', {
         items: cart.map((i) => ({ productId: i.id, quantity: i.quantity })),
-        buyerDocument,
-        buyerName,
-        buyerPhone,
+        buyerDocument: buyerDocument.trim(),
+        buyerName: buyerName.trim(),
+        buyerPhone: buyerPhone.trim(),
         paymentMethod,
       });
       setReceipt(data.sale);
