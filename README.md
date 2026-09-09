@@ -83,8 +83,8 @@ externos (base de datos en un archivo local, reconocimiento facial 100% en el na
 ### 1. Clonar el repositorio
 
 ```bash
-git clone https://github.com/<tu-usuario>/gymmanager-pro.git
-cd gymmanager-pro
+git clone https://github.com/luis3698/gym-web.git
+cd gym-web
 ```
 
 ### 2. Configurar y ejecutar el backend
