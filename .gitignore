@@ -24,9 +24,6 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Herramientas de Claude Code (configuración local del asistente, no forma parte del proyecto)
-.claude/
-
 # Documentos internos de desarrollo, no incluidos en este repositorio público
 PROGRESS.md
 Documento de Especificaciones Funcionales - GymManager Pro.docx
